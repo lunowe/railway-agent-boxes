@@ -7,8 +7,11 @@ box_main() {
 
   local routes=/run/agent-box/routes
   install -d -m 0755 /run/agent-box
-  if [ "${ENABLE_CODE_SERVER:-true}" = "true" ]; then
-    # code-server serves relative URLs, so stripping the /code prefix is enough.
+  # -W writable, -O reject WebSocket upgrades whose Origin differs from Host.
+  run_as dev ttyd env -u PORT ttyd -W -O -i lo -p 7681 \
+    -t titleFixed=Workstation -t fontSize=15 -t disableLeaveAlert=true \
+    tmux new-session -A -s main -c "$DEV_HOME/workspace"
+  if [ "${ENABLE_CODE_SERVER:-true}" != "false" ]; then
     # code-server prefers $PORT over --bind-addr, and $PORT belongs to Caddy.
     run_as dev code-server env -u PORT code-server \
       --bind-addr 127.0.0.1:8443 --auth none \
@@ -31,12 +34,9 @@ R
   cat >> "$routes" <<'R'
 			reverse_proxy 127.0.0.1:7681
 R
-
-  # -W writable, -O reject WebSocket upgrades whose Origin differs from Host.
-  run_as dev ttyd env -u PORT ttyd -W -O -i lo -p 7681 \
-    -t titleFixed=Workstation -t fontSize=15 -t disableLeaveAlert=true \
-    tmux new-session -A -s main -c "$DEV_HOME/workspace"
-  start_caddy "$routes"
+  wait_for_port 7681 ttyd
+  if [ "${ENABLE_CODE_SERVER:-true}" != "false" ]; then wait_for_port 8443 code-server; fi
+  start_caddy "" "$routes"
   start_sshd
   log "ready on port $PORT (user: $LOGIN_USER)"
   supervise

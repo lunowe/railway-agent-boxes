@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Filter for `t3 serve` output: drop pairing tokens, pairing links and the QR code so
+# they never reach the deploy logs. Pair through /agent-box/pair or `box-pair` instead.
+exec sed -u -E \
+  -e '/(Token:|Pairing URL:|App link:|Connection string:|token=|token%3D|pairingUrl)/d' \
+  -e '/^[[:space:]]*[█▀▄][█▀▄[:space:]]*$/d'

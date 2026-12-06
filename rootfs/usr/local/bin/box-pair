@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print a fresh T3 Code pairing link (T3 Code box only). Usage: box-pair [ttl, default 15m]
-# Run it from `railway ssh`, or from any terminal in the box.
+# Alternative to the /agent-box/pair page, e.g. from `railway ssh`.
 set -euo pipefail
 command -v t3 >/dev/null || { echo "box-pair: this box has no T3 Code" >&2; exit 1; }
 ttl="${1:-15m}"
@@ -12,7 +12,7 @@ run() {
   fi
 }
 if [ -n "${RAILWAY_PUBLIC_DOMAIN:-}" ]; then
-  run 2>&1 | box-rewrite-url "https://${RAILWAY_PUBLIC_DOMAIN}"
+  run 2>&1 | PORT=3773 box-rewrite-url "https://${RAILWAY_PUBLIC_DOMAIN}"
 else
   run
 fi

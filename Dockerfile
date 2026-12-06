@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 #
 # One repo, three boxes. The last stage picks the target named by AGENT_BOX:
 #   workstation  browser terminal (ttyd + tmux) and code-server behind Caddy
