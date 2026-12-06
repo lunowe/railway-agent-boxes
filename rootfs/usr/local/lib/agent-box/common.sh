@@ -15,8 +15,9 @@ require_login() {
   bytes="$(printf '%s' "$LOGIN_PASSWORD" | wc -c)"
   [[ "$LOGIN_PASSWORD" != *$'\n'* && "$LOGIN_PASSWORD" != *$'\r'* ]] \
     || die "$pvar must be a single line"
-  [ "$bytes" -ge 12 ] && [ "$bytes" -le 72 ] \
-    || die "$pvar must be 12-72 bytes long (the template generates one)"
+  if [ "$bytes" -lt 12 ] || [ "$bytes" -gt 72 ]; then
+    die "$pvar must be 12-72 bytes long (the template generates one)"
+  fi
 }
 
 # start_caddy <protected-path> <protected-routes> [<public-routes>]
