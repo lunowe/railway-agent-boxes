@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+cat <<'TXT'
+Agent box — everything under /home/dev survives redeploys; the rest of the disk does not.
+
+  Projects       ~/workspace            (git clone here)
+  Claude Code    claude                 first run prints a sign-in URL; paste the code back
+  Codex          codex login --device-auth
+  OpenCode       opencode auth login    (or set ANTHROPIC_API_KEY / OPENAI_API_KEY on the service)
+  GitHub         gh auth login          (choose "Paste an authentication token" or device login)
+  Python         uv venv && uv pip install ...
+  Update agents  npm i -g @anthropic-ai/claude-code@latest @openai/codex@latest   (installs into ~/.npm-global)
+  Root access    `railway ssh` from your machine (this shell is the unprivileged user dev)
+
+tmux: Ctrl-b c new window · Ctrl-b n/p switch · Ctrl-b d detach (agents keep running)
+TXT

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Filter: replace the container's own http://<addr>:$PORT (plain and URL-encoded) with the
+# public URL given as $1, so pairing links printed by t3 work from the browser.
+set -euo pipefail
+public="$1"
+port="${PORT:-8080}"
+enc="$(printf '%s' "$public" | sed 's#:#%3A#g; s#/#%2F#g')"
+exec sed -u -E \
+  -e "s#https?://[^/ ]+:${port}#${public}#g" \
+  -e "s#https?%3A%2F%2F[^%/ ]+%3A${port}#${enc}#g"

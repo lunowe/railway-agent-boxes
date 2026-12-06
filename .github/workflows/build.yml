@@ -1,0 +1,43 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Box Dockerfiles match the root Dockerfile
+        run: ./scripts/sync-dockerfiles.sh --check
+      - name: shellcheck
+        run: shellcheck -x -s bash rootfs/usr/local/bin/box-* rootfs/usr/local/lib/agent-box/*.sh scripts/*.sh
+  build:
+    needs: lint
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        box: [workstation, t3code, opencode]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.box }}
+        run: docker build -f boxes/${{ matrix.box }}/Dockerfile -t box:${{ matrix.box }} .
+      - name: Smoke test
+        run: |
+          set -eu
+          docker run -d --name box -p 8080:8080 -e PORT=8080 \
+            -e WORKSTATION_PASSWORD=ci-password-123456 -e OPENCODE_SERVER_PASSWORD=ci-password-123456 \
+            box:${{ matrix.box }}
+          for i in $(seq 1 60); do
+            if [ "${{ matrix.box }}" = t3code ]; then path=/.well-known/t3/environment; else path=/healthz; fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080$path" || true)
+            [ "$code" = 200 ] && break; sleep 2
+          done
+          docker logs box | tail -20
+          [ "$code" = 200 ]
+          if [ "${{ matrix.box }}" != t3code ]; then
+            test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)" = 401
+          fi

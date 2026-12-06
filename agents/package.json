@@ -1,0 +1,9 @@
+{
+  "name": "agent-box-tools",
+  "private": true,
+  "description": "Pinned agent CLIs baked into the image (installed with npm ci from package-lock.json)",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.337",
+    "@openai/codex": "0.174.0"
+  }
+}
