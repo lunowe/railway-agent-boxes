@@ -49,7 +49,7 @@ start_caddy() {
 	log {
 		output stdout
 		format console
-		level WARN
+		level ERROR
 	}
 }
 

@@ -41,5 +41,6 @@ R
   wait_for_port 3774 pair-server
   start_caddy "/agent-box/*" "$routes" "$public"
   log "ready on port $PORT. Pair a browser: open /agent-box/pair (user: $LOGIN_USER, password: the T3_PAIRING_PASSWORD variable)"
+  log "note: T3's plain-HTTP warning above is about the hop inside the container network; the public domain is HTTPS"
   supervise
 }
