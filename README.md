@@ -19,13 +19,17 @@ Everything a user creates lives in `/home/dev`, which is meant to be a persisten
 
 - **One public port.** Only `$PORT` is reachable from the internet, and Caddy owns it. `GET /healthz` answers
   without auth and reports ready only after the backends listen. On the workstation and OpenCode boxes, every other
-  path needs HTTP basic auth (bcrypt hash computed at boot from the password variable). Caddy strips the browser's
+  path needs HTTP basic auth. Caddy compares the whole `Authorization` header with the expected value, so a wrong
+  guess costs no password hashing and a flood of guesses can't starve the box. The expected value is readable only
+  by root and Caddy. Caddy strips the browser's
   `Authorization` header before proxying, so the public password never reaches a backend, a preview app or anything
   running as `dev`. OpenCode's own API auth gets a random internal credential generated at boot.
 - **T3 Code pairs through a page, not the logs.** T3 Code's routes pass through untouched and only accept browsers
   paired with a one-time token. `t3 serve` prints a pairing token at startup, and the box drops it (with the pairing
-  link and QR code) from the deploy logs. To pair, open `/agent-box/pair` and log in as `admin` with the
-  `T3_PAIRING_PASSWORD` variable. The page mints a 5-minute one-time token and redirects into T3's pairing screen.
+  link and QR code) from the deploy logs. To pair, open `/agent-box/pair`, log in as `admin` with the
+  `T3_PAIRING_PASSWORD` variable and click **Pair this browser**. Only that same-origin POST mints a token, so a link
+  from another site can't. The token is one-time, lasts 5 minutes, and the page redirects into T3's pairing
+  screen.
   T3's public discovery route `/.well-known/t3/environment` reveals its environment ID, host label, version,
   platform and feature flags, but no credentials.
 - **Cross-site requests are refused.** Browsers resend cached basic-auth credentials, so Caddy rejects every
@@ -38,9 +42,8 @@ Everything a user creates lives in `/home/dev`, which is meant to be a persisten
   `dev` has no sudo. For root, use `railway ssh`, which goes through your Railway account.
 - **Optional SSH (workstation only):** if `SSH_PUBLIC_KEY` is set, sshd listens on 2222 with key auth for `dev` only.
   Password and root login are off. It is not public until you add a TCP proxy for port 2222 yourself. The host key
-  persists in `~/.agent-box`, and root loads a root-owned copy of it.
-- **No rate limiting.** A wrong password costs one bcrypt comparison at cost 10. Stock Caddy has no rate limiter, so a
-  flood of guesses can slow the box down, but with a 24-character generated password it cannot guess its way in.
+  is created fresh, root-only, on every start, so `dev` (and agents) can never read it. Check the fingerprint in the
+  deploy logs, and expect a new key after each redeploy.
 - **Pinned supply chain.** The base image is pinned by digest. Node, Caddy, uv, gh, ttyd, code-server, OpenCode and
   T3 Code are fixed versions checked against SHA-256 sums. Claude Code and Codex install with `npm ci` from a committed
   lockfile, and CI actions are pinned by commit SHA. Ubuntu packages come from the archive at build time.
@@ -58,8 +61,8 @@ To run it from this repo by hand:
 1. Create a service from this repo.
 2. Set the Dockerfile path (Settings → Build) to `boxes/<box>/Dockerfile`.
 3. Attach a volume at `/home/dev`.
-4. Set the box's password variable (`WORKSTATION_PASSWORD`, `OPENCODE_SERVER_PASSWORD` or `T3_PAIRING_PASSWORD`),
-   12–72 characters on a single line.
+4. Set the box's password variable (`WORKSTATION_PASSWORD`, `OPENCODE_SERVER_PASSWORD` or `T3_PAIRING_PASSWORD`).
+   Use a single line of 12–72 bytes.
 5. Generate a domain on port 8080.
 6. Set the healthcheck path to `/healthz`.
 

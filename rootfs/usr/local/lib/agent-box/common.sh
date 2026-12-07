@@ -10,11 +10,10 @@ require_login() {
   unset "$pvar"
   [[ "$LOGIN_USER" =~ ^[A-Za-z0-9._-]{1,64}$ ]] \
     || die "$uvar must be 1-64 characters of letters, digits, '.', '_' or '-'"
-  # bcrypt uses at most 72 bytes; Caddy reads one line. Reject anything else up front.
+  # A single printable line of sane length (it ends up in an HTTP header).
   local bytes
   bytes="$(printf '%s' "$LOGIN_PASSWORD" | wc -c)"
-  [[ "$LOGIN_PASSWORD" != *$'\n'* && "$LOGIN_PASSWORD" != *$'\r'* ]] \
-    || die "$pvar must be a single line"
+  if [[ "$LOGIN_PASSWORD" =~ [[:cntrl:]] ]]; then die "$pvar must be a single line without control characters"; fi
   if [ "$bytes" -lt 12 ] || [ "$bytes" -gt 72 ]; then
     die "$pvar must be 12-72 bytes long (the template generates one)"
   fi
@@ -22,16 +21,21 @@ require_login() {
 
 # start_caddy <protected-path> <protected-routes> [<public-routes>]
 # Public front door on $PORT. GET/HEAD /healthz answers without auth. Requests under
-# <protected-path> ("" = everything else) need basic auth and have their Authorization
-# header removed before they reach a backend. <public-routes>, if given, serve the rest.
+# <protected-path> ("" = everything else) need HTTP basic auth and have their
+# Authorization header removed before they reach a backend. <public-routes>, if given,
+# serve everything else.
+#
+# The credential check is an exact match on the expected Authorization header instead
+# of Caddy's basic_auth: a wrong guess costs a string compare, never a bcrypt run, so a
+# flood of bad logins can't starve the box. The expected value lives only in an env file
+# readable by root and the caddy user (never in argv, the Caddyfile or dev's reach).
 start_caddy() {
-  local scope="$1" routes="$2" public="${3:-}" hash
-  # A 24-character generated password doesn't need a slow hash; cost 10 keeps each
-  # wrong guess cheap for the box (bcrypt work is per request for unknown passwords).
-  hash="$(printf '%s' "$LOGIN_PASSWORD" | caddy hash-password --algorithm bcrypt --bcrypt-cost 10 2>/dev/null)" \
-    || die "could not hash the login password"
-  [[ "$hash" == \$2* ]] || die "unexpected password hash format"
-  install -d -m 0755 /run/agent-box
+  local scope="$1" routes="$2" public="${3:-}" dir=/run/agent-box
+  install -d -m 0755 -o root -g root "$dir"
+  install -d -m 0700 -o caddy -g caddy "$dir/caddy-data"
+  ( umask 027
+    printf 'BOX_LOGIN_HEADER=Basic %s\n' "$(printf '%s:%s' "$LOGIN_USER" "$LOGIN_PASSWORD" | base64 -w0)" > "$dir/caddy.env" )
+  chown root:caddy "$dir/caddy.env"
   {
     cat <<EOF
 {
@@ -62,8 +66,8 @@ start_caddy() {
 	handle ${scope} {
 		# Browsers resend cached basic-auth credentials on cross-site and same-site
 		# requests (CSRF, WebSocket hijacking; *.up.railway.app hosts other people's
-		# apps). Only top-level document navigations from elsewhere are let through,
-		# and they still need the password.
+		# apps). Only top-level document navigations (GET/HEAD) from elsewhere are let
+		# through, and they still need the password.
 		@foreign {
 			header Sec-Fetch-Site cross-site
 			header Sec-Fetch-Site same-site
@@ -73,11 +77,11 @@ start_caddy() {
 				header Sec-Fetch-Dest document
 			}
 		}
+		@unauthorized not header Authorization "{\$BOX_LOGIN_HEADER}"
 		route {
 			respond @foreign "Cross-site request blocked" 403
-			basic_auth bcrypt {
-				{\$BOX_LOGIN_USER} {\$BOX_LOGIN_HASH}
-			}
+			header @unauthorized WWW-Authenticate "Basic realm=\"agent-box\", charset=\"UTF-8\""
+			respond @unauthorized "Unauthorized" 401
 			request_header -Authorization
 			header {
 				Cache-Control "no-store"
@@ -95,17 +99,17 @@ EOF
       printf '\t}\n'
     fi
     printf '}\n'
-  } > /run/agent-box/Caddyfile
-  chmod 0644 /run/agent-box/Caddyfile
+  } > "$dir/Caddyfile"
+  chown root:caddy "$dir/Caddyfile"
+  chmod 0640 "$dir/Caddyfile"
   local caddy_env=(PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent
-    XDG_DATA_HOME=/tmp/caddy XDG_CONFIG_HOME=/tmp/caddy
-    BOX_LOGIN_USER="$LOGIN_USER" BOX_LOGIN_HASH="$hash")
-  gosu caddy env -i "${caddy_env[@]}" caddy validate --config /run/agent-box/Caddyfile --adapter caddyfile \
-    >/tmp/caddy-validate.log 2>&1 \
-    || { grep -v -i hash /tmp/caddy-validate.log | tail -5; die "invalid Caddy config"; }
-  rm -f /tmp/caddy-validate.log
+    XDG_DATA_HOME="$dir/caddy-data" XDG_CONFIG_HOME="$dir/caddy-data")
+  local args=(--config "$dir/Caddyfile" --adapter caddyfile --envfile "$dir/caddy.env")
+  gosu caddy env -i "${caddy_env[@]}" caddy validate "${args[@]}" > "$dir/caddy-validate.log" 2>&1 \
+    || { grep -v -i -e authorization -e BOX_LOGIN "$dir/caddy-validate.log" | tail -5; die "invalid Caddy config"; }
+  rm -f "$dir/caddy-validate.log"
   # Caddy runs as its own system user with only what it needs in its environment.
-  run_as caddy caddy env -i "${caddy_env[@]}" caddy run --config /run/agent-box/Caddyfile --adapter caddyfile
+  run_as caddy caddy env -i "${caddy_env[@]}" caddy run "${args[@]}"
 }
 
 # start_sshd: optional key-only SSH on port 2222 when SSH_PUBLIC_KEY is set.
@@ -113,22 +117,13 @@ EOF
 start_sshd() {
   local keys="${SSH_PUBLIC_KEY:-}"
   [ -n "$keys" ] || return 0
-  # The host key persists on the volume (so clients don't see a new key after every
-  # deploy), but root never reads or writes there directly: dev keeps the copy, root
-  # works on a root-owned file outside the volume.
-  local saved="$DEV_HOME/.agent-box/ssh_host_ed25519_key"
+  # Fresh host key per container start, root-only and never on the volume (where dev, and
+  # any agent running as dev, could read or replace it). Its fingerprint goes to the logs.
   local hostdir=/etc/ssh/agent-box-host key=/etc/ssh/agent-box-host/ssh_host_ed25519_key
   install -d -m 0700 -o root -g root "$hostdir"
   rm -f "$key" "$key.pub"
-  ( umask 077; gosu dev cat "$saved" 2>/dev/null > "$key" ) || true
-  if ! ssh-keygen -y -f "$key" > "$key.pub" 2>/dev/null; then
-    rm -f "$key" "$key.pub"
-    ssh-keygen -q -t ed25519 -N '' -C agent-box -f "$key"
-    gosu dev mkdir -p "$DEV_HOME/.agent-box"
-    # shellcheck disable=SC2016
-    gosu dev sh -c 'umask 077; cat > "$1"' sh "$saved" < "$key"
-  fi
-  chmod 0600 "$key"
+  ssh-keygen -q -t ed25519 -N '' -C agent-box -f "$key"
+  log "SSH host key fingerprint: $(ssh-keygen -l -f "$key.pub" | awk '{print $2}')"
   install -d -m 0755 /etc/ssh/agent-box-keys /run/sshd
   # Several keys may be separated by newlines or ";".
   printf '%s\n' "${keys//;/$'\n'}" | grep -E '^(ssh-|ecdsa-|sk-)' > /etc/ssh/agent-box-keys/dev || true

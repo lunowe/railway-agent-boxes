@@ -27,7 +27,11 @@ box_main() {
 
   local routes=/run/agent-box/routes public=/run/agent-box/public
   cat > "$routes" <<'R'
-			header X-Frame-Options "DENY"
+			# Same-origin referrer so the confirmation form's POST carries a real Origin header.
+			header {
+				X-Frame-Options "DENY"
+				Referrer-Policy "same-origin"
+			}
 			reverse_proxy 127.0.0.1:3774
 R
   cat > "$public" <<R

@@ -19,11 +19,14 @@ case "$box" in
   opencode)
     expect 401 "api without auth" "$base/api/session"
     expect 401 "api with wrong password" -u "opencode:wrong-password-123" "$base/api/session"
+    expect 401 "api with wrong user" -u "admin:$pw" "$base/api/session"
     expect 200 "api with auth" -u "opencode:$pw" "$base/api/session" ;;
   t3code)
     expect 200 "t3 app (own auth)" "$base/"
     expect 401 "pairing page without auth" "$base/agent-box/pair"
-    expect 303 "pairing page with auth" -u "admin:$pw" "$base/agent-box/pair"
+    expect 200 "pairing page with auth" -u "admin:$pw" "$base/agent-box/pair"
+    expect 403 "pairing POST from another origin" -X POST -H 'Origin: https://evil.example' -u "admin:$pw" "$base/agent-box/pair"
+    expect 303 "pairing POST same origin" -X POST -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -u "admin:$pw" "$base/agent-box/pair"
     ! docker logs smoke-box 2>&1 | grep -qE 'Token:|pair#token|Pairing URL' || { echo "pairing token in logs"; exit 1; } ;;
 esac
 echo "smoke test passed: $box"
